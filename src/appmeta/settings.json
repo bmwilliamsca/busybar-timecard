@@ -1,0 +1,133 @@
+{
+  "format_version": 1,
+  "version": 3,
+  "fields": {
+    "workday_hours": {
+      "label": "Workday hours",
+      "type": "integer",
+      "default": 8,
+      "min": 1,
+      "max": 16
+    },
+    "right_display": {
+      "label": "Default display",
+      "description": "Spin the wheel while working to switch views anytime.",
+      "type": "enum",
+      "default": "elapsed",
+      "options": [
+        { "value": "elapsed", "label": "Elapsed time" },
+        { "value": "remaining", "label": "Remaining time" },
+        { "value": "percent", "label": "Percent" },
+        { "value": "clockout", "label": "Clock-out time" },
+        { "value": "clock", "label": "Clock + Timer" }
+      ]
+    },
+    "in_a_meeting_default": {
+      "label": "Start in Meeting mode",
+      "description": "Default state on launch. Hold OK/START on the bar to toggle anytime.",
+      "type": "boolean",
+      "default": false
+    },
+    "color_work": {
+      "label": "Working bar color",
+      "type": "enum",
+      "default": "#00E676FF",
+      "options": [
+        { "value": "#00E676FF", "label": "Green" },
+        { "value": "#29B6F6FF", "label": "Blue" },
+        { "value": "#00E5FFFF", "label": "Cyan" },
+        { "value": "#AB47BCFF", "label": "Purple" },
+        { "value": "#FFB300FF", "label": "Amber" },
+        { "value": "#FF4081FF", "label": "Pink" },
+        { "value": "#FFFFFFFF", "label": "White" }
+      ]
+    },
+    "color_text": {
+      "label": "Working text color",
+      "type": "enum",
+      "default": "#FFFFFFFF",
+      "options": [
+        { "value": "#FFFFFFFF", "label": "White" },
+        { "value": "#00E676FF", "label": "Green" },
+        { "value": "#29B6F6FF", "label": "Blue" },
+        { "value": "#00E5FFFF", "label": "Cyan" },
+        { "value": "#FFEA00FF", "label": "Yellow" },
+        { "value": "#FF4081FF", "label": "Pink" }
+      ]
+    },
+    "color_meeting": {
+      "label": "In a Meeting color",
+      "type": "enum",
+      "default": "#29B6F6FF",
+      "options": [
+        { "value": "#29B6F6FF", "label": "Blue" },
+        { "value": "#00E5FFFF", "label": "Cyan" },
+        { "value": "#AB47BCFF", "label": "Purple" },
+        { "value": "#FF5252FF", "label": "Red" },
+        { "value": "#FF9100FF", "label": "Orange" },
+        { "value": "#FFFFFFFF", "label": "White" }
+      ]
+    },
+    "color_break": {
+      "label": "Break color",
+      "type": "enum",
+      "default": "#FFB300FF",
+      "options": [
+        { "value": "#FFB300FF", "label": "Amber" },
+        { "value": "#FF9100FF", "label": "Orange" },
+        { "value": "#FFEA00FF", "label": "Yellow" },
+        { "value": "#29B6F6FF", "label": "Blue" },
+        { "value": "#AB47BCFF", "label": "Purple" },
+        { "value": "#FFFFFFFF", "label": "White" }
+      ]
+    },
+    "color_overtime": {
+      "label": "Overtime color",
+      "type": "enum",
+      "default": "#FF4081FF",
+      "options": [
+        { "value": "#FF4081FF", "label": "Pink" },
+        { "value": "#FF5252FF", "label": "Red" },
+        { "value": "#FF9100FF", "label": "Orange" },
+        { "value": "#AB47BCFF", "label": "Purple" },
+        { "value": "#FFEA00FF", "label": "Yellow" }
+      ]
+    },
+    "color_done": {
+      "label": "Shift Done color",
+      "type": "enum",
+      "default": "#00E5FFFF",
+      "options": [
+        { "value": "#00E5FFFF", "label": "Cyan" },
+        { "value": "#00E676FF", "label": "Green" },
+        { "value": "#FFEA00FF", "label": "Yellow" },
+        { "value": "#29B6F6FF", "label": "Blue" },
+        { "value": "#FFFFFFFF", "label": "White" }
+      ]
+    },
+    "celebration": {
+      "label": "Goal celebration",
+      "type": "boolean",
+      "default": true
+    },
+    "lunch_reminder_hours": {
+      "label": "Break reminder (hours)",
+      "type": "integer",
+      "default": 4,
+      "min": 0,
+      "max": 8
+    },
+    "warn_before_min": {
+      "label": "End warning (minutes)",
+      "type": "integer",
+      "default": 15,
+      "min": 0,
+      "max": 60
+    },
+    "track_overtime": {
+      "label": "Track overtime",
+      "type": "boolean",
+      "default": true
+    }
+  }
+}
