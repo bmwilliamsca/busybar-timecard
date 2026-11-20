@@ -625,10 +625,14 @@ function main(): void {
     }
 
     if ((event.key === "start" || event.key === "ok") && event.action === "long") {
-      const currentMeeting = isMeetingActive(state, cfg);
-      state.meetingMode = !currentMeeting;
-      saveState(state);
-      triggerDraw();
+      if (state.mode === "paused") {
+        resetShift(true);
+      } else {
+        const currentMeeting = isMeetingActive(state, cfg);
+        state.meetingMode = !currentMeeting;
+        saveState(state);
+        triggerDraw();
+      }
     }
   });
 }
