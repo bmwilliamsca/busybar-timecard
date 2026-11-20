@@ -224,7 +224,7 @@ function buildFrame(state: PersistedState, cfg: AppConfig, resetFlash: boolean):
   if (resetFlash) {
     return column(
       { width: 72, height: 16, justify: "center", align: "center" },
-      [{ type: "text", id: "status_txt", text: "Shift Reset", font: "small", color: cfg.colorDone }],
+      [{ type: "text", id: "status_txt", text: "Time Cleared!", font: "small", color: cfg.colorDone }],
     );
   }
 
@@ -445,13 +445,16 @@ function main(): void {
     if (showFlash) {
       resetFlash = true;
       if (flashTimer !== null) clearTimeout(flashTimer);
-      void device.DisplayClear({ application_name: APP, element_ids: ["goal_txt", "bar_track", "bar_fill"] }).catch(report);
-      triggerDraw();
+      void device.DisplayClear({ application_name: APP, element_ids: ["goal_txt", "bar_track", "bar_fill"] })
+        .catch(report)
+        .finally(() => {
+          triggerDraw();
+        });
       flashTimer = setTimeout(() => {
         flashTimer = null;
         resetFlash = false;
         triggerDraw();
-      }, 1000);
+      }, 1500);
     } else {
       triggerDraw();
     }
@@ -605,7 +608,12 @@ function main(): void {
       return;
     }
 
-    if ((event.key === "start" || event.key === "ok") && event.action === "short") {
+    if (event.key === "ok" && event.action === "short") {
+      resetShift(true);
+      return;
+    }
+
+    if (event.key === "start" && event.action === "short") {
       if (state.mode === "idle") {
         state.mode = "working";
         state.elapsedSec = 0;
@@ -624,15 +632,11 @@ function main(): void {
       return;
     }
 
-    if ((event.key === "start" || event.key === "ok") && event.action === "long") {
-      if (state.mode === "paused") {
-        resetShift(true);
-      } else {
-        const currentMeeting = isMeetingActive(state, cfg);
-        state.meetingMode = !currentMeeting;
-        saveState(state);
-        triggerDraw();
-      }
+    if (event.key === "start" && event.action === "long") {
+      const currentMeeting = isMeetingActive(state, cfg);
+      state.meetingMode = !currentMeeting;
+      saveState(state);
+      triggerDraw();
     }
   });
 }
