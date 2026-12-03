@@ -1,0 +1,13 @@
+Timecard Useful powershell commands 
+
+Clear your CSV log completely:
+PS C:\Users\brand\timecard> .\Punch-Timecard.ps1 -ClearHistory
+
+Clock in (starts or resumes the green Working progress bar):
+PS C:\Users\brand\timecard> .\Punch-Timecard.ps1 -Event CLOCK_IN -GoalHours 8
+
+Clock out (switches the bar to amber Break / Pause without losing your shift progress):
+PS C:\Users\brand\timecard> .\Punch-Timecard.ps1 -Event CLOCK_OUT -RegularHours 4.00 -GoalHours 8
+
+Reset the bar back to Ready for a new day:
+PS C:\Users\brand\timecard> .\Punch-Timecard.ps1 -Event RESET

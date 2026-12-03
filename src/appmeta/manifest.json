@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "id": "app.brandonwilliams.timecard",
+  "name": "Timecard Progress Bar",
+  "version": "0.1.0",
+  "api_version": "27.12.0",
+  "description": "Clock in, pause for breaks, and watch your workday fill up on a progress bar.",
+  "author": "BrandonWilliams",
+  "heap_size_kib": 256
+}

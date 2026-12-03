@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Timecard History</title>
+  <style>
+    :root {
+      --bg: #111318;
+      --card: #191d24;
+      --border: #2b313c;
+      --text: #f3f5f8;
+      --muted: #9aa4b2;
+      --accent: #00e676;
+      --warn: #ffb300;
+      --ot: #ff4081;
+      --cyan: #00e5ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: Segoe UI, Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.4rem;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    input, button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 0.9rem;
+    }
+    input { width: 210px; }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .card .label {
+      color: var(--muted);
+      font-size: 0.8rem;
+      margin-bottom: 6px;
+    }
+    .card .val {
+      font-size: 1.35rem;
+      font-weight: 700;
+    }
+    .table-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      background: #14181f;
+    }
+    tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: #252b36;
+    }
+    .b-in { color: var(--accent); }
+    .b-brk { color: var(--warn); }
+    .b-res { color: var(--cyan); }
+    .b-out { color: var(--ot); }
+    .msg {
+      margin-top: 12px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <h1>Timecard History</h1>
+      <div class="controls">
+        <input id="barAddr" type="text" value="http://10.0.4.20" />
+        <button id="refreshBtn" type="button">Refresh</button>
+        <button id="autoBtn" type="button" class="active">Auto-Refresh: ON (5s)</button>
+        <button id="downloadBtn" type="button">Download CSV</button>
+      </div>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="label">Regular Hours</div>
+        <div class="val" id="sumReg" style="color: var(--accent);">0.00h</div>
+      </div>
+      <div class="card">
+        <div class="label">Overtime Hours</div>
+        <div class="val" id="sumOt" style="color: var(--ot);">0.00h</div>
+      </div>
+      <div class="card">
+        <div class="label">Break Minutes</div>
+        <div class="val" id="sumBrk" style="color: var(--warn);">0m</div>
+      </div>
+      <div class="card">
+        <div class="label">Entries</div>
+        <div class="val" id="sumCount">0</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>timestamp</th>
+            <th>event</th>
+            <th>regular_hours</th>
+            <th>overtime_hours</th>
+            <th>break_minutes</th>
+            <th>goal_hours</th>
+          </tr>
+        </thead>
+        <tbody id="rowsBody">
+          <tr><td colspan="6" style="color: var(--muted);">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="msg" id="statusMsg"></div>
+  </div>
+
+  <script>
+    const HEADERS = ["timestamp", "event", "regular_hours", "overtime_hours", "break_minutes", "goal_hours"];
+    let latestCleanCsv = HEADERS.join(",") + "\n";
+    let autoTimer = null;
+    let autoEnabled = true;
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function eventClass(ev) {
+      if (ev === "CLOCK_IN") return "b-in";
+      if (ev === "BREAK_START") return "b-brk";
+      if (ev === "RESUME") return "b-res";
+      if (ev === "CLOCK_OUT") return "b-out";
+      return "";
+    }
+
+    function parseRows(csvText) {
+      const lines = csvText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+
+      const rows = [];
+      for (const line of lines) {
+        const cols = line.split(",").map((c) => c.trim());
+        if (cols[0] === "timestamp" && cols[1] === "event") {
+          continue;
+        }
+        if (cols.length >= 2) {
+          rows.push({
+            timestamp: cols[0] || "",
+            event: cols[1] || "",
+            regular_hours: cols[2] || "0.00",
+            overtime_hours: cols[3] || "0.00",
+            break_minutes: cols[4] || "0",
+            goal_hours: cols[5] || "8"
+          });
+        }
+      }
+      return rows;
+    }
+
+    function renderRows(rows) {
+      const tbody = document.getElementById("rowsBody");
+      let regSum = 0;
+      let otSum = 0;
+      let brkSum = 0;
+
+      const cleanLines = [HEADERS.join(",")];
+
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color: var(--muted);">No punch rows logged yet.</td></tr>';
+      } else {
+        tbody.innerHTML = rows
+          .map((r) => {
+            const regNum = parseFloat(r.regular_hours);
+            const otNum = parseFloat(r.overtime_hours);
+            const brkNum = parseFloat(r.break_minutes);
+            if (!Number.isNaN(regNum)) regSum += regNum;
+            if (!Number.isNaN(otNum)) otSum += otNum;
+            if (!Number.isNaN(brkNum)) brkSum += brkNum;
+
+            cleanLines.push([
+              r.timestamp,
+              r.event,
+              r.regular_hours,
+              r.overtime_hours,
+              r.break_minutes,
+              r.goal_hours
+            ].join(","));
+
+            return `<tr>
+              <td>${escapeHtml(r.timestamp)}</td>
+              <td><span class="badge ${eventClass(r.event)}">${escapeHtml(r.event)}</span></td>
+              <td>${escapeHtml(r.regular_hours)}</td>
+              <td>${escapeHtml(r.overtime_hours)}</td>
+              <td>${escapeHtml(r.break_minutes)}</td>
+              <td>${escapeHtml(r.goal_hours)}</td>
+            </tr>`;
+          })
+          .join("");
+      }
+
+      latestCleanCsv = cleanLines.join("\n") + "\n";
+      document.getElementById("sumReg").textContent = `${regSum.toFixed(2)}h`;
+      document.getElementById("sumOt").textContent = `${otSum.toFixed(2)}h`;
+      document.getElementById("sumBrk").textContent = `${Math.round(brkSum)}m`;
+      document.getElementById("sumCount").textContent = String(rows.length);
+    }
+
+    async function loadHistory() {
+      const msgEl = document.getElementById("statusMsg");
+      const base = document.getElementById("barAddr").value.trim().replace(/\/+$/, "");
+      const url = `${base}/api/storage/read?path=/ext/timecard_history.csv`;
+
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) {
+          renderRows([]);
+          msgEl.textContent = `No history file found yet (HTTP ${res.status}).`;
+          return;
+        }
+        const text = await res.text();
+        const rows = parseRows(text);
+        renderRows(rows);
+        msgEl.textContent = `Updated at ${new Date().toLocaleTimeString()}${autoEnabled ? " (auto-refreshing every 5s)" : ""}`;
+      } catch (err) {
+        renderRows([]);
+        msgEl.textContent = `Could not reach ${base} (${err && err.message ? err.message : "check network / CORS"}).`;
+      }
+    }
+
+    function setAutoRefresh(enabled) {
+      autoEnabled = enabled;
+      const btn = document.getElementById("autoBtn");
+      if (autoTimer) {
+        clearInterval(autoTimer);
+        autoTimer = null;
+      }
+      if (enabled) {
+        btn.textContent = "Auto-Refresh: ON (5s)";
+        btn.classList.add("active");
+        autoTimer = setInterval(loadHistory, 5000);
+      } else {
+        btn.textContent = "Auto-Refresh: OFF";
+        btn.classList.remove("active");
+      }
+    }
+
+    function downloadCsv() {
+      const blob = new Blob([latestCleanCsv], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "timecard_history.csv";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", loadHistory);
+    document.getElementById("autoBtn").addEventListener("click", () => setAutoRefresh(!autoEnabled));
+    document.getElementById("downloadBtn").addEventListener("click", downloadCsv);
+
+    loadHistory();
+    setAutoRefresh(true);
+  </script>
+</body>
+</html>
