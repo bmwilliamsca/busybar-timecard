@@ -8,8 +8,8 @@ const TICK_MS = 1000;
 const CELEB_STEP_MS = 300;
 const CELEB_FRAMES = 16;
 const NUDGE_STEP_SEC = 300;
-const STORAGE_KEY = "timecard_state_v12";
-const CMD_PATH = "/ext/timecard_cmd.json";
+const CONFIRM_RESET_MS = 3000;
+const STORAGE_KEY = "timecard_state_v13";
 
 const WHITE = "#FFFFFFFF";
 const SUBTLE_WHITE = "#FFFFFF99";
@@ -49,8 +49,9 @@ interface AppConfig {
 
 interface PersistedState {
   mode: ShiftMode;
-  elapsedSec: number;
-  breakSec: number;
+  workedMs: number;
+  breakMs: number;
+  segStart: number;
   tookBreak: boolean;
   celebratedGoal: boolean;
   meetingMode: boolean | null;
@@ -141,11 +142,16 @@ function formatShortClock(totalSec: number): string {
   return pad2(m) + ":" + pad2(sec);
 }
 
+function positive(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+}
+
 function freshState(): PersistedState {
   return {
     mode: "idle",
-    elapsedSec: 0,
-    breakSec: 0,
+    workedMs: 0,
+    breakMs: 0,
+    segStart: 0,
     tookBreak: false,
     celebratedGoal: false,
     meetingMode: null,
@@ -164,10 +170,12 @@ function loadState(): PersistedState {
       return freshState();
     }
     const mode: ShiftMode = d.mode === "working" || d.mode === "paused" ? d.mode : "idle";
+    const segStart = positive(d.segStart);
     return {
-      mode,
-      elapsedSec: typeof d.elapsedSec === "number" && d.elapsedSec > 0 ? Math.floor(d.elapsedSec) : 0,
-      breakSec: typeof d.breakSec === "number" && d.breakSec > 0 ? Math.floor(d.breakSec) : 0,
+      mode: segStart > 0 ? mode : "idle",
+      workedMs: positive(d.workedMs),
+      breakMs: positive(d.breakMs),
+      segStart,
       tookBreak: Boolean(d.tookBreak),
       celebratedGoal: Boolean(d.celebratedGoal),
       meetingMode: typeof d.meetingMode === "boolean" ? d.meetingMode : null,
@@ -186,6 +194,24 @@ function saveState(state: PersistedState): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function liveMs(state: PersistedState, now: number, mode: ShiftMode): number {
+  return state.mode === mode && state.segStart > 0 ? Math.max(0, now - state.segStart) : 0;
+}
+
+function workSeconds(state: PersistedState, now: number): number {
+  return Math.floor((state.workedMs + liveMs(state, now, "working")) / 1000);
+}
+
+function breakSeconds(state: PersistedState, now: number): number {
+  return Math.floor((state.breakMs + liveMs(state, now, "paused")) / 1000);
+}
+
+function settle(state: PersistedState, now: number): void {
+  state.workedMs += liveMs(state, now, "working");
+  state.breakMs += liveMs(state, now, "paused");
+  state.segStart = now;
 }
 
 function isMeetingActive(state: PersistedState, cfg: AppConfig): boolean {
@@ -220,7 +246,13 @@ function buildCelebrationElements(frameIdx: number) {
   return elements;
 }
 
-function buildFrame(state: PersistedState, cfg: AppConfig, resetFlash: boolean): Node {
+function buildFrame(
+  state: PersistedState,
+  cfg: AppConfig,
+  now: number,
+  resetFlash: boolean,
+  confirmReset: boolean,
+): Node {
   if (resetFlash) {
     return column(
       { width: 72, height: 16, justify: "center", align: "center" },
@@ -228,8 +260,17 @@ function buildFrame(state: PersistedState, cfg: AppConfig, resetFlash: boolean):
     );
   }
 
+  if (confirmReset) {
+    return column(
+      { width: 72, height: 16, justify: "center", align: "center" },
+      [{ type: "text", id: "status_txt", text: "Reset? Click OK", font: "small", color: COLOR_WARN }],
+    );
+  }
+
   const goalSec = cfg.workdayHours * 3600;
-  const workSec = cfg.trackOvertime ? state.elapsedSec : Math.min(state.elapsedSec, goalSec);
+  const elapsedSec = workSeconds(state, now);
+  const workSec = cfg.trackOvertime ? elapsedSec : Math.min(elapsedSec, goalSec);
+  const currentBreakSec = breakSeconds(state, now);
   const ratio = goalSec > 0 ? Math.min(1, workSec / goalSec) : 0;
   const pct = Math.min(100, Math.floor(ratio * 100));
   const remSec = Math.max(0, goalSec - workSec);
@@ -258,7 +299,7 @@ function buildFrame(state: PersistedState, cfg: AppConfig, resetFlash: boolean):
   } else if (state.mode === "paused") {
     leftText = "Break";
     leftColor = cfg.colorBreak;
-    rightText = formatShortClock(state.breakSec);
+    rightText = formatShortClock(currentBreakSec);
     rightColor = cfg.colorBreak;
   } else if (needsLunch && Math.floor(workSec / 2) % 2 === 0) {
     leftText = "Take a Break!";
@@ -283,7 +324,7 @@ function buildFrame(state: PersistedState, cfg: AppConfig, resetFlash: boolean):
     }
 
     if (displayMode === "clock") {
-      leftText = formatTimeOfDay(new Date());
+      leftText = formatTimeOfDay(new Date(now));
       rightText = formatClock(workSec);
     } else {
       leftText = meetingActive ? "In a Meeting" : "Working";
@@ -292,7 +333,7 @@ function buildFrame(state: PersistedState, cfg: AppConfig, resetFlash: boolean):
       } else if (displayMode === "percent") {
         rightText = formatShortClock(workSec) + " " + pct + "%";
       } else if (displayMode === "clockout") {
-        const end = new Date(Date.now() + remSec * 1000);
+        const end = new Date(now + remSec * 1000);
         rightText = formatTimeOfDay(end);
       } else {
         rightText = formatClock(workSec);
@@ -364,13 +405,26 @@ function main(): void {
   let stopped = false;
   let drawBusy = false;
   let drawQueued = false;
+  let onScreen: string[] = [];
+  let celebOnScreen: string[] = [];
+  let fileSettingsTried = false;
   let celebTimer: ReturnType<typeof setInterval> | null = null;
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
+  let confirmTimer: ReturnType<typeof setTimeout> | null = null;
   let resetFlash = false;
+  let confirmReset = false;
   let celebFrame = 0;
 
   const report = (err: unknown) =>
     console.error(APP + ": " + (err instanceof Error ? err.message : String(err)));
+
+  function cancelConfirmReset(): void {
+    confirmReset = false;
+    if (confirmTimer !== null) {
+      clearTimeout(confirmTimer);
+      confirmTimer = null;
+    }
+  }
 
   function stopCelebration(): void {
     if (celebTimer !== null) {
@@ -378,7 +432,11 @@ function main(): void {
       celebTimer = null;
     }
     celebFrame = 0;
-    void device.DisplayClear({ application_name: APP, element_ids: CELEB_IDS }).catch(report);
+    if (celebOnScreen.length > 0) {
+      const toClear = celebOnScreen;
+      celebOnScreen = [];
+      void device.DisplayClear({ application_name: APP, element_ids: toClear }).catch(report);
+    }
   }
 
   async function drawCelebrationStep(): Promise<void> {
@@ -388,9 +446,22 @@ function main(): void {
       return;
     }
     const particles = buildCelebrationElements(celebFrame);
+    const nextIds = particles.map((p) => p.id);
+    const stale = celebOnScreen.filter((id) => !nextIds.includes(id));
     celebFrame += 1;
+
     try {
-      await device.DisplayDraw({ application_name: APP, priority: 50, elements: particles });
+      if (stale.length > 0) {
+        try {
+          await device.DisplayClear({ application_name: APP, element_ids: stale });
+        } catch (err) {
+          report(err);
+        }
+      }
+      if (particles.length > 0) {
+        await device.DisplayDraw({ application_name: APP, priority: 50, elements: particles });
+      }
+      celebOnScreen = nextIds;
     } catch (err) {
       report(err);
     }
@@ -415,8 +486,21 @@ function main(): void {
     }
     drawBusy = true;
     try {
-      const elements = render(buildFrame(state, cfg, resetFlash));
+      const elements = render(buildFrame(state, cfg, Date.now(), resetFlash, confirmReset));
+      const ids = elements
+        .map((e) => (e as { id?: string }).id)
+        .filter((id): id is string => typeof id === "string");
+      const stale = onScreen.filter((id) => !ids.includes(id));
+
+      if (stale.length > 0) {
+        try {
+          await device.DisplayClear({ application_name: APP, element_ids: stale });
+        } catch (err) {
+          report(err);
+        }
+      }
       await device.DisplayDraw({ application_name: APP, priority: 50, elements });
+      onScreen = ids;
     } catch (err) {
       report(err);
     } finally {
@@ -433,10 +517,12 @@ function main(): void {
   }
 
   function resetShift(showFlash: boolean): void {
+    cancelConfirmReset();
     stopCelebration();
     state.mode = "idle";
-    state.elapsedSec = 0;
-    state.breakSec = 0;
+    state.workedMs = 0;
+    state.breakMs = 0;
+    state.segStart = 0;
     state.tookBreak = false;
     state.celebratedGoal = false;
     state.dateKey = getTodayKey();
@@ -445,11 +531,7 @@ function main(): void {
     if (showFlash) {
       resetFlash = true;
       if (flashTimer !== null) clearTimeout(flashTimer);
-      void device.DisplayClear({ application_name: APP, element_ids: ["goal_txt", "bar_track", "bar_fill"] })
-        .catch(report)
-        .finally(() => {
-          triggerDraw();
-        });
+      triggerDraw();
       flashTimer = setTimeout(() => {
         flashTimer = null;
         resetFlash = false;
@@ -460,79 +542,42 @@ function main(): void {
     }
   }
 
-  function applyExternalCommand(raw: string): void {
+  async function readSettings(): Promise<Record<string, unknown> | null> {
     try {
-      const cmd = JSON.parse(raw) as { action?: string };
-      if (cmd.action === "CLOCK_IN") {
-        if (state.mode === "idle") {
-          stopCelebration();
-          state.elapsedSec = 0;
-          state.breakSec = 0;
-          state.tookBreak = false;
-          state.celebratedGoal = false;
-          state.dateKey = getTodayKey();
-        }
-        state.mode = "working";
-      } else if (cmd.action === "RESUME") {
-        state.mode = "working";
-      } else if (cmd.action === "CLOCK_OUT" || cmd.action === "BREAK_START") {
-        state.mode = "paused";
-        state.tookBreak = true;
-      } else if (cmd.action === "RESET") {
-        resetShift(true);
-        return;
-      } else {
-        return;
+      const doc = await device.AppsSettingsGet({ app_id: APP });
+      if (doc && doc.values && typeof doc.values === "object") {
+        return doc.values as Record<string, unknown>;
       }
-      saveState(state);
-      triggerDraw();
     } catch {
-      // Ignore malformed command
+      // Fall through to local settings file
     }
-  }
-
-  async function pollExternalCommand(): Promise<void> {
+    if (fileSettingsTried) return null;
+    fileSettingsTried = true;
     try {
-      const res = await device.StorageRead({ path: CMD_PATH });
-      const text = typeof res === "string" ? res : "";
-      if (text.trim().length > 0) {
-        await device.StorageRemove({ path: CMD_PATH });
-        applyExternalCommand(text);
-      }
+      const vals = await loadValues();
+      return vals && typeof vals === "object" ? (vals as Record<string, unknown>) : null;
     } catch {
-      // No command file present
+      return null;
     }
   }
 
   async function initSettings(): Promise<void> {
-    try {
-      let values: Record<string, unknown> | null = null;
-      try {
-        const doc = await device.AppsSettingsGet({ app_id: APP });
-        if (doc && doc.values && typeof doc.values === "object") {
-          values = doc.values as Record<string, unknown>;
-        }
-      } catch {
-        values = await loadValues();
-      }
-      if (!values || stopped) return;
-      cfg.workdayHours = clampInt(values.workday_hours, 1, 16, DEFAULT_CONFIG.workdayHours);
-      cfg.rightDisplay = parseRightDisplay(values.right_display, DEFAULT_CONFIG.rightDisplay);
-      cfg.meetingModeDefault = parseBool(values.in_a_meeting_default, DEFAULT_CONFIG.meetingModeDefault);
-      cfg.colorWork = parseColor(values.color_work, DEFAULT_CONFIG.colorWork);
-      cfg.colorText = parseColor(values.color_text, DEFAULT_CONFIG.colorText);
-      cfg.colorMeeting = parseColor(values.color_meeting, DEFAULT_CONFIG.colorMeeting);
-      cfg.colorBreak = parseColor(values.color_break, DEFAULT_CONFIG.colorBreak);
-      cfg.colorOvertime = parseColor(values.color_overtime, DEFAULT_CONFIG.colorOvertime);
-      cfg.colorDone = parseColor(values.color_done, DEFAULT_CONFIG.colorDone);
-      cfg.celebration = parseBool(values.celebration, DEFAULT_CONFIG.celebration);
-      cfg.lunchReminderHours = clampInt(values.lunch_reminder_hours, 0, 8, DEFAULT_CONFIG.lunchReminderHours);
-      cfg.warnBeforeMin = clampInt(values.warn_before_min, 0, 60, DEFAULT_CONFIG.warnBeforeMin);
-      cfg.trackOvertime = parseBool(values.track_overtime, DEFAULT_CONFIG.trackOvertime);
-      triggerDraw();
-    } catch (err) {
-      report(err);
-    }
+    const values = await readSettings();
+    if (!values || stopped) return;
+    cfg.workdayHours = clampInt(values.workday_hours, 1, 16, DEFAULT_CONFIG.workdayHours);
+    cfg.rightDisplay = parseRightDisplay(values.right_display, DEFAULT_CONFIG.rightDisplay);
+    cfg.meetingModeDefault = parseBool(values.in_a_meeting_default, DEFAULT_CONFIG.meetingModeDefault);
+    cfg.colorWork = parseColor(values.color_work, DEFAULT_CONFIG.colorWork);
+    cfg.colorText = parseColor(values.color_text, DEFAULT_CONFIG.colorText);
+    cfg.colorMeeting = parseColor(values.color_meeting, DEFAULT_CONFIG.colorMeeting);
+    cfg.colorBreak = parseColor(values.color_break, DEFAULT_CONFIG.colorBreak);
+    cfg.colorOvertime = parseColor(values.color_overtime, DEFAULT_CONFIG.colorOvertime);
+    cfg.colorDone = parseColor(values.color_done, DEFAULT_CONFIG.colorDone);
+    cfg.celebration = parseBool(values.celebration, DEFAULT_CONFIG.celebration);
+    cfg.lunchReminderHours = clampInt(values.lunch_reminder_hours, 0, 8, DEFAULT_CONFIG.lunchReminderHours);
+    cfg.warnBeforeMin = clampInt(values.warn_before_min, 0, 60, DEFAULT_CONFIG.warnBeforeMin);
+    cfg.trackOvertime = parseBool(values.track_overtime, DEFAULT_CONFIG.trackOvertime);
+    triggerDraw();
   }
 
   triggerDraw();
@@ -542,41 +587,41 @@ function main(): void {
   const timer = setInterval(() => {
     if (stopped) return;
     tickCount += 1;
+    const now = Date.now();
+
+    if (state.mode !== "idle" && now < state.segStart) {
+      state.segStart = now;
+    }
 
     if (state.mode === "working") {
-      state.elapsedSec += 1;
       const goalSec = cfg.workdayHours * 3600;
-      if (state.elapsedSec >= goalSec && !state.celebratedGoal) {
+      if (workSeconds(state, now) >= goalSec && !state.celebratedGoal) {
         startCelebration();
       }
-      if (!resetFlash) triggerDraw();
+      if (!resetFlash && !confirmReset) triggerDraw();
     } else if (state.mode === "paused") {
-      state.breakSec += 1;
-      if (!resetFlash) triggerDraw();
+      if (!resetFlash && !confirmReset) triggerDraw();
     }
 
-    if (tickCount % 15 === 0) {
-      void pollExternalCommand();
-    }
     if (tickCount % 60 === 0) {
       const today = getTodayKey();
       if (today && state.dateKey && state.dateKey !== today && state.mode !== "working") {
         resetShift(false);
-      } else if (state.mode !== "idle") {
-        saveState(state);
       }
     }
   }, TICK_MS);
 
   const unbind = listen("input", (event) => {
     if (stopped) return;
+    const now = Date.now();
 
     if (event.key === "encoder") {
       const delta = "delta" in event && typeof event.delta === "number" ? event.delta : 0;
       if (delta === 0) return;
+      cancelConfirmReset();
 
       if (state.mode === "paused") {
-        state.elapsedSec = Math.max(0, state.elapsedSec + delta * NUDGE_STEP_SEC);
+        state.workedMs = Math.max(0, state.workedMs + delta * NUDGE_STEP_SEC * 1000);
         saveState(state);
         triggerDraw();
       } else {
@@ -591,6 +636,11 @@ function main(): void {
     }
 
     if (event.key === "back" && event.action === "short") {
+      if (confirmReset) {
+        cancelConfirmReset();
+        triggerDraw();
+        return;
+      }
       stopped = true;
       stopCelebration();
       if (flashTimer !== null) {
@@ -609,22 +659,38 @@ function main(): void {
     }
 
     if (event.key === "ok" && event.action === "short") {
-      resetShift(true);
+      if (state.mode === "idle" && state.workedMs === 0) return;
+      if (confirmReset) {
+        resetShift(true);
+      } else {
+        confirmReset = true;
+        if (confirmTimer !== null) clearTimeout(confirmTimer);
+        triggerDraw();
+        confirmTimer = setTimeout(() => {
+          confirmTimer = null;
+          confirmReset = false;
+          triggerDraw();
+        }, CONFIRM_RESET_MS);
+      }
       return;
     }
 
     if (event.key === "start" && event.action === "short") {
+      cancelConfirmReset();
       if (state.mode === "idle") {
         state.mode = "working";
-        state.elapsedSec = 0;
-        state.breakSec = 0;
+        state.workedMs = 0;
+        state.breakMs = 0;
+        state.segStart = now;
         state.tookBreak = false;
         state.celebratedGoal = false;
         state.dateKey = getTodayKey();
       } else if (state.mode === "working") {
+        settle(state, now);
         state.mode = "paused";
         state.tookBreak = true;
       } else {
+        settle(state, now);
         state.mode = "working";
       }
       saveState(state);
@@ -633,6 +699,7 @@ function main(): void {
     }
 
     if (event.key === "start" && event.action === "long") {
+      cancelConfirmReset();
       const currentMeeting = isMeetingActive(state, cfg);
       state.meetingMode = !currentMeeting;
       saveState(state);

@@ -15,3 +15,11 @@ dist
 .idea
 .DS_Store
 *.sw?
+
+# Kept out of the public repository by BUSY Bar Emulator
+.busy/
+submission/
+._*
+Thumbs.db
+desktop.ini
+/Timecard Useful powershell commands.txt
